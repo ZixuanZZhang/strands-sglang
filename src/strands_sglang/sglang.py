@@ -379,6 +379,7 @@ class SGLangModel(Model):
         self.rollout.add_response(
             token_ids=output_ids,
             logprobs=[e[0] for e in output_token_logprobs] if output_token_logprobs else None,
+            weight_version=meta_info.get("weight_version"),
         )
         # Collect this turn's routing slice; decode_routed_experts() stitches the per-turn slices.
         if return_routed_experts:

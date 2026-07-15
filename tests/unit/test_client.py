@@ -14,7 +14,6 @@
 
 """Unit tests for SGLangClient (mocked, no server required)."""
 
-import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -22,6 +21,7 @@ import pytest
 
 from strands_sglang.client import NON_RETRYABLE_STATUS_CODES, SGLangClient
 from strands_sglang.exceptions import (
+    SGLangAbortedError,
     SGLangClientError,
     SGLangConnectionError,
     SGLangContextLengthError,
@@ -332,7 +332,7 @@ class TestGenerateErrors:
 
     async def test_connection_error_on_timeout(self):
         """asyncio.TimeoutError is wrapped in SGLangConnectionError."""
-        client = _client_with_mock_session(side_effect=asyncio.TimeoutError())
+        client = _client_with_mock_session(side_effect=TimeoutError())
 
         with pytest.raises(SGLangConnectionError):
             await client.generate(input_ids=[1, 2, 3])
@@ -349,7 +349,7 @@ class TestGenerateErrors:
 
     async def test_successful_generate(self):
         """Successful response returns parsed JSON."""
-        expected = {"text": "hello", "output_ids": [1, 2], "meta_info": {}}
+        expected = {"text": "hello", "output_ids": [1, 2], "meta_info": {"finish_reason": {"type": "stop"}}}
         resp = _mock_response(200, json_data=expected)
         client = _client_with_mock_session(resp)
 
@@ -361,7 +361,9 @@ class TestGenerateErrors:
     async def test_retries_on_500_then_succeeds(self, mock_sleep):
         """500 is retried and succeeds on second attempt."""
         error_resp = _mock_response(500, body="Internal server error")
-        success_resp = _mock_response(200, json_data={"text": "ok", "output_ids": [], "meta_info": {}})
+        success_resp = _mock_response(
+            200, json_data={"text": "ok", "output_ids": [], "meta_info": {"finish_reason": {"type": "stop"}}}
+        )
 
         client = SGLangClient(base_url="http://localhost:30000", max_retries=1, retry_delay=0.0)
         mock_session = MagicMock()
@@ -389,6 +391,46 @@ class TestGenerateErrors:
         assert mock_session.post.call_count == 1
 
 
+def _abort_response(message: str = "Abort in waiting queue") -> dict:
+    """Mock response for a request aborted server-side (e.g. an RL weight sync)."""
+    return {"text": "", "output_ids": [], "meta_info": {"finish_reason": {"type": "abort", "message": message}}}
+
+
+class TestAbortHandling:
+    """Tests for server-side abort responses (HTTP 200 + finish_reason "abort")."""
+
+    @patch("strands_sglang.client.asyncio.sleep", new_callable=AsyncMock)
+    async def test_abort_raises_and_is_not_retried_by_default(self, mock_sleep):
+        """Without retry_on_abort, an abort raises SGLangAbortedError immediately (no retry)."""
+        resp = _mock_response(200, json_data=_abort_response())
+        client = SGLangClient(base_url="http://localhost:30000", max_retries=5, retry_delay=0.0)
+        mock_session = MagicMock()
+        mock_session.post = MagicMock(return_value=resp)
+        client._get_session = MagicMock(return_value=mock_session)
+
+        with pytest.raises(SGLangAbortedError):
+            await client.generate(input_ids=[1, 2, 3])
+
+        assert mock_session.post.call_count == 1
+
+    @patch("strands_sglang.client.asyncio.sleep", new_callable=AsyncMock)
+    async def test_abort_retried_when_enabled(self, mock_sleep):
+        """With retry_on_abort, the partial response is discarded and the call retried."""
+        abort_resp = _mock_response(200, json_data=_abort_response())
+        success_resp = _mock_response(
+            200, json_data={"text": "ok", "output_ids": [1], "meta_info": {"finish_reason": {"type": "stop"}}}
+        )
+        client = SGLangClient(base_url="http://localhost:30000", max_retries=1, retry_delay=0.0, retry_on_abort=True)
+        mock_session = MagicMock()
+        mock_session.post = MagicMock(side_effect=[abort_resp, success_resp])
+        client._get_session = MagicMock(return_value=mock_session)
+
+        result = await client.generate(input_ids=[1, 2, 3])
+
+        assert result["text"] == "ok"
+        assert mock_session.post.call_count == 2
+
+
 class TestExceptionHierarchy:
     """Tests for exception class hierarchy."""
 
@@ -399,6 +441,7 @@ class TestExceptionHierarchy:
         assert issubclass(SGLangThrottledError, SGLangClientError)
         assert issubclass(SGLangConnectionError, SGLangClientError)
         assert issubclass(SGLangDecodingError, SGLangClientError)
+        assert issubclass(SGLangAbortedError, SGLangClientError)
 
     def test_context_length_is_http_error(self):
         """SGLangContextLengthError is an SGLangHTTPError."""

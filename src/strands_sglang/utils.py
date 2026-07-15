@@ -37,6 +37,7 @@ def get_client(
     connect_timeout: float = 5.0,
     max_retries: int = 60,
     retry_delay: float = 1.0,
+    retry_on_abort: bool = False,
 ) -> SGLangClient:
     """Get a shared (cached) `SGLangClient` for connection pooling."""
     return SGLangClient(
@@ -46,6 +47,7 @@ def get_client(
         connect_timeout=connect_timeout,
         max_retries=max_retries,
         retry_delay=retry_delay,
+        retry_on_abort=retry_on_abort,
     )
 
 
@@ -56,6 +58,7 @@ def get_client_from_slime_args(
     connect_timeout: float = 5.0,
     max_retries: int = 60,
     retry_delay: float = 1.0,
+    retry_on_abort: bool = False,
 ) -> SGLangClient:
     """Get a shared (cached) `SGLangClient` from `slime`'s training args.
 
@@ -71,6 +74,7 @@ def get_client_from_slime_args(
         connect_timeout=connect_timeout,
         max_retries=max_retries,
         retry_delay=retry_delay,
+        retry_on_abort=retry_on_abort,
     )
 
 

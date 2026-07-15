@@ -247,6 +247,32 @@ class TestStreamDefaults:
         assert call_kwargs.kwargs["sampling_params"]["skip_special_tokens"] is False
 
 
+class TestStreamWeightVersion:
+    """Tests for weight_version tracking on the rollout."""
+
+    async def test_recorded_on_response_segment(self, mock_tokenizer):
+        """stream() records meta_info.weight_version on the response segment; prompt segments get None."""
+        response = _make_generate_response()
+        response["meta_info"]["weight_version"] = "3"
+        model, _ = _make_model_with_mock_client(mock_tokenizer, generate_return=response)
+
+        messages = [{"role": "user", "content": [{"text": "hi"}]}]
+        async for _ in model.stream(messages):
+            pass
+
+        assert model.rollout.segment_versions == [None, "3"]
+
+    async def test_none_when_server_omits_version(self, mock_tokenizer):
+        """Servers that don't report weight_version record None."""
+        model, _ = _make_model_with_mock_client(mock_tokenizer)
+
+        messages = [{"role": "user", "content": [{"text": "hi"}]}]
+        async for _ in model.stream(messages):
+            pass
+
+        assert model.rollout.segment_versions == [None, None]
+
+
 class TestStreamRoutedExperts:
     """Tests for return_routed_experts config in stream()."""
 

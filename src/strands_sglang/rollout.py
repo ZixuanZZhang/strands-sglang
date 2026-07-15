@@ -34,6 +34,8 @@ class Rollout(BaseModel):
         routed_experts: List of base64 encoded routed experts, one per turn.
         image_data: List of base64 encoded image data URLs throughout the rollout.
         segment_info: `(is_output, length)` per appended segment, in order.
+        segment_versions: Server weight version per segment, aligned with `segment_info`.
+            `None` for prompt segments (not generated) and when the server reports no version.
     """
 
     token_ids: list[int] = Field(default_factory=list)
@@ -42,8 +44,16 @@ class Rollout(BaseModel):
     routed_experts: list[str] = Field(default_factory=list)
     image_data: list[str] = Field(default_factory=list)
     segment_info: list[tuple[bool, int]] = Field(default_factory=list)
+    segment_versions: list[str | None] = Field(default_factory=list)
 
-    def _add_segment(self, token_ids: list[int], logprobs: list[float | None] | None, *, is_output: bool) -> None:
+    def _add_segment(
+        self,
+        token_ids: list[int],
+        logprobs: list[float | None] | None,
+        *,
+        is_output: bool,
+        weight_version: str | None = None,
+    ) -> None:
         """Extend the flat fields with one segment and record its boundary.
 
         Single place that maintains the cross-field length invariant (`token_ids`/`loss_mask`/
@@ -60,16 +70,22 @@ class Rollout(BaseModel):
         self.loss_mask.extend([int(is_output)] * n)
         self.logprobs.extend(logprobs if logprobs is not None else [None] * n)
         self.segment_info.append((is_output, n))
+        self.segment_versions.append(weight_version if is_output else None)
 
     def add_prompt(self, token_ids: list[int], logprobs: list[float | None] | None = None) -> None:
         """Append a prompt segment (system messages, user input, tool results); loss_mask=0."""
         self._add_segment(token_ids, logprobs, is_output=False)
 
-    def add_response(self, token_ids: list[int], logprobs: list[float | None] | None = None) -> None:
+    def add_response(
+        self,
+        token_ids: list[int],
+        logprobs: list[float | None] | None = None,
+        weight_version: str | None = None,
+    ) -> None:
         """Append a response segment (model output); loss_mask=1."""
         if token_ids and not self.segment_info:
             raise RuntimeError("First segment must be a prompt. Call add_prompt() before add_response().")
-        self._add_segment(token_ids, logprobs, is_output=True)
+        self._add_segment(token_ids, logprobs, is_output=True, weight_version=weight_version)
 
     def add_routed_experts(self, routed_experts: str) -> None:
         """Append this turn's base64 routed-experts slice (one `/generate` call covers the turn)."""

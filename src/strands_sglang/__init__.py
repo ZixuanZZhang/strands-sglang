@@ -16,6 +16,7 @@
 
 from .client import SGLangClient
 from .exceptions import (
+    SGLangAbortedError,
     SGLangClientError,
     SGLangConnectionError,
     SGLangContextLengthError,
@@ -49,6 +50,7 @@ __all__ = [
     "SGLangThrottledError",
     "SGLangConnectionError",
     "SGLangDecodingError",
+    "SGLangAbortedError",
     # Model
     "SGLangModel",
     # Rollout

@@ -23,6 +23,7 @@ from typing import Any
 import aiohttp
 
 from .exceptions import (
+    SGLangAbortedError,
     SGLangClientError,
     SGLangConnectionError,
     SGLangContextLengthError,
@@ -85,6 +86,7 @@ class SGLangClient:
         connect_timeout: float = 5.0,
         max_retries: int = 60,
         retry_delay: float = 1.0,
+        retry_on_abort: bool = False,
     ) -> None:
         """Initialize SGLang client.
 
@@ -95,10 +97,15 @@ class SGLangClient:
             connect_timeout: TCP connection timeout in seconds (default: 5s).
             max_retries: Maximum retry attempts on transient errors (default: 60, like slime).
             retry_delay: Delay between retries in seconds (default: 1.0).
+            retry_on_abort: Retry when the server aborts a request mid-generation, discarding
+                the partial response. Enable for async RL training so calls interrupted by a
+                weight sync are regenerated under the new weights; keep disabled where an abort
+                means "give up" — then it raises `SGLangAbortedError` (default: False).
         """
         self.base_url = base_url.rstrip("/")
         self.max_retries = max_retries
         self.retry_delay = retry_delay
+        self.retry_on_abort = retry_on_abort
 
         # Store config for lazy session creation (connector has event loop affinity)
         self._max_connections = max_connections
@@ -175,7 +182,10 @@ class SGLangClient:
         Non-retryable:
         - 401/403/404: Auth/routing errors that won't self-resolve
         - 400 with context length keywords: Prompt too long, retrying won't help
+        - Server-side aborts, unless `retry_on_abort` is enabled
         """
+        if isinstance(e, SGLangAbortedError):
+            return self.retry_on_abort
         if isinstance(e, SGLangHTTPError):
             # Non-retryable: auth/routing errors
             if e.status in NON_RETRYABLE_STATUS_CODES:
@@ -212,10 +222,16 @@ class SGLangClient:
 
                     # Success path: parse JSON directly
                     try:
-                        return await resp.json(content_type=None)
+                        response = await resp.json(content_type=None)
                     except Exception as e:
                         # Non-JSON response — treat as retryable error
                         raise SGLangDecodingError(f"Invalid JSON response: {e}") from e
+
+                    # Aborted mid-generation (HTTP 200 + finish_reason "abort", e.g. a weight sync)
+                    finish_reason = response["meta_info"]["finish_reason"]
+                    if finish_reason["type"] == "abort":
+                        raise SGLangAbortedError(f"Generation aborted: {finish_reason.get('message', '')}")
+                    return response
 
             except (TimeoutError, aiohttp.ClientConnectorError) as e:
                 last_error = SGLangConnectionError(str(e))

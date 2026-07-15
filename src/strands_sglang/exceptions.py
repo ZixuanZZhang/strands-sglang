@@ -43,3 +43,7 @@ class SGLangConnectionError(SGLangClientError):
 
 class SGLangDecodingError(SGLangClientError):
     """Server returned non-JSON response body."""
+
+
+class SGLangAbortedError(SGLangClientError):
+    """Generation aborted server-side (200 + finish_reason "abort")."""
